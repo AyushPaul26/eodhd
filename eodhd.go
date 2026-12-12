@@ -17,7 +17,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -72,10 +72,9 @@ type Client struct {
 	defaultFormat RequestFormat
 	UserAgent     string
 
-	limiter           *rate.Limiter
+	limiter           atomic.Pointer[rate.Limiter]
 	maxPercentOfLimit float64
 	limiterBurst      float64
-	configureOnce     sync.Once
 
 	// services
 	OhlcvService     *OhlcvService
@@ -211,21 +210,24 @@ func (c *Client) NewGetRequest(requestUrl string, headers *map[string]string) (*
 	return req, nil
 }
 
-func (c *Client) configureRateLimiter(ctx context.Context, limitAmt int) {
-	// Rate Limit is provided as per minute by EODHD
+// newRateLimiter builds a limiter from EODHD's per-minute limit, scaled by the
+// client's maxPercentOfLimit and limiterBurst. It returns nil when the scaled
+// limit is not positive, such as with SetPercentOfRateLimit(0), because a
+// limiter with a zero limit would refuse every request once its burst is spent.
+func (c *Client) newRateLimiter(limitAmt int) *rate.Limiter {
 	rl := float64(limitAmt) / 60.0
 
 	limit := rate.Limit(rl * c.maxPercentOfLimit)
+	if limit <= 0 {
+		return nil
+	}
 	burst := 1
 
 	if int(rl*c.limiterBurst) > 1 {
 		burst = int(rl * c.limiterBurst)
 	}
 
-	c.limiter = rate.NewLimiter(limit, burst)
-
-	// wait since we get the limit from the http headers of a response
-	_ = c.limiter.Wait(ctx)
+	return rate.NewLimiter(limit, burst)
 }
 
 // Response wraps an http.Response with parsed EODHD rate-limit header values.
@@ -279,7 +281,17 @@ func (e *APIError) Error() string {
 
 // Do executes req and unmarshals the CSV or JSON response body into data.
 // It returns an *APIError when the API responds with a non-2xx status.
+//
+// The first response that carries an X-RateLimit-Limit header configures the
+// client's rate limiter. Every later call waits on that limiter before it sends
+// its request, and returns the context's error if the wait is cancelled.
 func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, error) {
+	if limiter := c.limiter.Load(); limiter != nil {
+		if err := limiter.Wait(req.Context()); err != nil {
+			return nil, err
+		}
+	}
+
 	resp, err := c.client.Do(req)
 	if err != nil {
 		return nil, err
@@ -292,9 +304,13 @@ func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, er
 
 	response := newResponse(resp)
 
-	// Configure the limiter on the first request made
-	// Only do this once.
-	c.configureOnce.Do(func() { c.configureRateLimiter(req.Context(), response.RateLimit) })
+	// The limit is only known from response headers, so the limiter is built
+	// from the first response that reports one.
+	if c.limiter.Load() == nil {
+		if limiter := c.newRateLimiter(response.RateLimit); limiter != nil {
+			c.limiter.CompareAndSwap(nil, limiter)
+		}
+	}
 
 	reqFormat := req.URL.Query().Get("fmt")
 	format := formatCSV
