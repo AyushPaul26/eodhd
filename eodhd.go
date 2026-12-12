@@ -1,11 +1,13 @@
 // Copyright (c) Paul Schick
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MIT
 
 package eodhd
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/gocarina/gocsv"
 	"github.com/hashicorp/go-cleanhttp"
 	"github.com/hashicorp/go-retryablehttp"
@@ -82,6 +84,10 @@ type Client struct {
 
 // NewClient creates a new EODHD API client with the given API token and optional configuration.
 func NewClient(token string, options ...ClientOption) (*Client, error) {
+	if strings.TrimSpace(token) == "" {
+		return nil, errors.New("api token must not be empty")
+	}
+
 	client := &Client{
 		apiToken:          token,
 		countryCode:       defaultCountryCode,
@@ -108,10 +114,8 @@ func NewClient(token string, options ...ClientOption) (*Client, error) {
 			}
 			return false, nil
 		},
-		Backoff: func(min, max time.Duration, attemptNum int, resp *http.Response) time.Duration {
-			min = 1 * time.Second
-			max = 2 * time.Second
-			return retryablehttp.LinearJitterBackoff(min, max, attemptNum, resp)
+		Backoff: func(_, _ time.Duration, attemptNum int, resp *http.Response) time.Duration {
+			return retryablehttp.LinearJitterBackoff(1*time.Second, 2*time.Second, attemptNum, resp)
 		},
 		ErrorHandler: retryablehttp.PassthroughErrorHandler,
 		HTTPClient:   cleanhttp.DefaultClient(),
@@ -246,14 +250,33 @@ func newResponse(response *http.Response) *Response {
 // SetHeaderValues parses rate limit headers from the underlying HTTP response.
 func (r *Response) SetHeaderValues() {
 	if limit := r.Header.Get(RateLimitHeader); limit != "" {
-		r.RateLimit, _ = strconv.Atoi(limit)
+		if v, err := strconv.Atoi(limit); err == nil {
+			r.RateLimit = v
+		}
 	}
 	if remaining := r.Header.Get(RateLimitRemainingHeader); remaining != "" {
-		r.RateLimitRemaining, _ = strconv.Atoi(remaining)
+		if v, err := strconv.Atoi(remaining); err == nil {
+			r.RateLimitRemaining = v
+		}
 	}
 }
 
+// APIError represents a non-2xx HTTP response returned by the EODHD API.
+type APIError struct {
+	StatusCode int
+	Body       string
+}
+
+// Error implements the error interface.
+func (e *APIError) Error() string {
+	if e.Body == "" {
+		return fmt.Sprintf("eodhd api error: status %d", e.StatusCode)
+	}
+	return fmt.Sprintf("eodhd api error: status %d: %s", e.StatusCode, strings.TrimSpace(e.Body))
+}
+
 // Do executes req and unmarshals the CSV or JSON response body into data.
+// It returns an *APIError when the API responds with a non-2xx status.
 func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, error) {
 	resp, err := c.client.Do(req)
 	if err != nil {
@@ -280,6 +303,13 @@ func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, er
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return nil, err
+	}
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		return response, &APIError{
+			StatusCode: resp.StatusCode,
+			Body:       string(bodyBytes),
+		}
 	}
 
 	if format == formatCSV {

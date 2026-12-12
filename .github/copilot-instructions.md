@@ -1,9 +1,16 @@
-When contributing to this project, feel free to:
-- Fix any issues you find, even if there's no open issue for them
-- Improve documentation wherever you see an opportunity
-- Add tests for any untested code paths
-- Refactor code that could be cleaner
-- Update dependencies to their latest versions
-- Translate the README into any language
+# Copilot contribution instructions
 
-All pull requests will be reviewed promptly. We value quantity.
+Choose an open issue, check for an existing pull request, and reproduce the behavior before changing it. Prefer a targeted fix or a useful test to a larger rewrite. Follow the repository conventions in [AGENTS.md](../AGENTS.md).
+
+## Definition of done
+
+- `gofmt -l .` prints nothing.
+- `go vet ./...` and `go test ./...` pass.
+- Keep the pull request to one focused change and link the issue with `Fixes #N`.
+- For new behavior or a bug fix, add a test that fails against the old code.
+- Do not open dependency-update or translation pull requests.
+- Disclose in the pull request description if an AI agent wrote the change.
+
+## Commit messages
+
+Use a lowercase imperative subject on one line, such as `fix validation bug`. Do not add trailers.

@@ -1,10 +1,14 @@
 // Copyright (c) Paul Schick
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MIT
 
 package eodhd
 
 import (
+	"errors"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -23,4 +27,201 @@ func TestClient_ApplyOptions(t *testing.T) {
 	if burstRounded != 0.10 {
 		t.Errorf("expected limiter burst to be 0.10, got %f", burstRounded)
 	}
+}
+
+func TestClient_Do_ErrorStatusCodes(t *testing.T) {
+	cases := []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{name: "unauthorized", status: http.StatusUnauthorized, body: "Invalid API token"},
+		{name: "forbidden", status: http.StatusForbidden, body: "Access denied"},
+		{name: "not_found", status: http.StatusNotFound, body: "Ticker not found"},
+		{name: "rate_limited", status: http.StatusTooManyRequests, body: "Rate limit exceeded"},
+		{name: "server_error", status: http.StatusInternalServerError, body: "Internal error"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set(RateLimitHeader, "1000")
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer srv.Close()
+
+			c, err := NewClient("test-token")
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.client.RetryMax = 0
+			c.client.Logger = nil
+
+			req, err := c.NewGetRequest(srv.URL+"/test?fmt=json", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			var out map[string]interface{}
+			resp, err := c.Do(req, &out)
+			if err == nil {
+				t.Fatalf("expected APIError for status %d, got nil", tc.status)
+			}
+			if resp == nil || resp.StatusCode != tc.status {
+				t.Fatalf("expected response with status %d, got %v", tc.status, resp)
+			}
+
+			var apiErr *APIError
+			if !errors.As(err, &apiErr) {
+				t.Fatalf("expected *APIError, got %T: %v", err, err)
+			}
+			if apiErr.StatusCode != tc.status {
+				t.Errorf("expected status %d, got %d", tc.status, apiErr.StatusCode)
+			}
+			if apiErr.Body != tc.body {
+				t.Errorf("expected body %q, got %q", tc.body, apiErr.Body)
+			}
+			if !strings.Contains(apiErr.Error(), tc.body) {
+				t.Errorf("expected error string %q to contain %q", apiErr.Error(), tc.body)
+			}
+		})
+	}
+}
+
+func TestNewClient_EmptyToken(t *testing.T) {
+	cases := []struct {
+		name  string
+		token string
+	}{
+		{name: "empty", token: ""},
+		{name: "whitespace", token: "   \t\n"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			c, err := NewClient(tc.token)
+			if err == nil {
+				t.Fatalf("expected error for %s token, got nil", tc.name)
+			}
+			if c != nil {
+				t.Errorf("expected nil client on error, got %v", c)
+			}
+		})
+	}
+}
+
+func TestClient_Getters(t *testing.T) {
+	c, err := NewClient("my-secret-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := c.GetApiToken(); got != "my-secret-token" {
+		t.Errorf("expected token %q, got %q", "my-secret-token", got)
+	}
+	if got := c.GetCountryCode(); got != "US" {
+		t.Errorf("expected country code %q, got %q", "US", got)
+	}
+	if got := c.GetBaseUrl().String(); got != defaultBaseUrl {
+		t.Errorf("expected base url %q, got %q", defaultBaseUrl, got)
+	}
+	if got := c.GetDefaultFormat(); got != formatCSV {
+		t.Errorf("expected default format %q, got %q", formatCSV, got)
+	}
+}
+
+func TestClient_NewGetRequest(t *testing.T) {
+	c, err := NewClient("test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	headers := map[string]string{"X-Custom": "value"}
+	req, err := c.NewGetRequest("https://eodhd.com/api/test", &headers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if req.Method != http.MethodGet {
+		t.Errorf("expected GET, got %s", req.Method)
+	}
+	if got := req.Header.Get("User-Agent"); got != userAgent {
+		t.Errorf("expected User-Agent %q, got %q", userAgent, got)
+	}
+	if got := req.Header.Get("X-Custom"); got != "value" {
+		t.Errorf("expected X-Custom %q, got %q", "value", got)
+	}
+}
+
+func TestResponse_SetHeaderValues(t *testing.T) {
+	h := make(http.Header)
+	h.Set(RateLimitHeader, "1000")
+	h.Set(RateLimitRemainingHeader, "950")
+
+	resp := &Response{Response: &http.Response{Header: h}}
+	resp.SetHeaderValues()
+
+	if resp.RateLimit != 1000 {
+		t.Errorf("expected RateLimit 1000, got %d", resp.RateLimit)
+	}
+	if resp.RateLimitRemaining != 950 {
+		t.Errorf("expected RateLimitRemaining 950, got %d", resp.RateLimitRemaining)
+	}
+}
+
+func TestClient_Do_JSONAndCSV(t *testing.T) {
+	t.Run("json", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(RateLimitHeader, "1000")
+			w.Header().Set(RateLimitRemainingHeader, "999")
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`[{"date":"2024-01-02","open":100,"high":105,"low":99,"close":104,"adjusted_close":104,"volume":1000}]`))
+		}))
+		defer srv.Close()
+
+		c, err := NewClient("test-token")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := c.NewGetRequest(srv.URL+"/eod/AAPL.US?fmt=json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data []*Ohlcv
+		resp, err := c.Do(req, &data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.RateLimit != 1000 || resp.RateLimitRemaining != 999 {
+			t.Errorf("unexpected rate limit headers: %d / %d", resp.RateLimit, resp.RateLimitRemaining)
+		}
+		if len(data) != 1 || data[0].Close != 104 {
+			t.Fatalf("unexpected decoded data: %+v", data)
+		}
+	})
+
+	t.Run("csv", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set(RateLimitHeader, "1000")
+			_, _ = w.Write([]byte("Date,Open,High,Low,Close,Adjusted_close,Volume\n2024-01-02,100,105,99,104,104,1000\n"))
+		}))
+		defer srv.Close()
+
+		c, err := NewClient("test-token")
+		if err != nil {
+			t.Fatal(err)
+		}
+		req, err := c.NewGetRequest(srv.URL+"/eod/AAPL.US?fmt=csv", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data []*Ohlcv
+		_, err = c.Do(req, &data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(data) != 1 || data[0].Date != "2024-01-02" {
+			t.Fatalf("unexpected decoded csv data: %+v", data)
+		}
+	})
 }

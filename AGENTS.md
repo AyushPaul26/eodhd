@@ -17,12 +17,28 @@ This is a Go API wrapper for the EODHD (End of Day Historical Data) financial AP
 - `params.go` — Params interface
 - `util.go` — Utility helpers
 - `cmd/examples/` — Usage examples
+- `*_test.go` — Tests alongside the corresponding package code
+- `CONTRIBUTING.md` — Contribution and AI disclosure guidance
+- `.github/` — GitHub configuration and repository guidance
+- `GLOSSARY.md` — Terms used for the contribution process
+- `.claude/skills/review-pr/` — The maintainer review that pull requests get
 
 ## Running Tests
 
 ```bash
 go test ./...
 ```
+
+## Definition of done
+
+- `gofmt -l .` prints nothing.
+- `go vet ./...` and `go test ./...` pass.
+- Keep the pull request to one focused change and link the issue with `Fixes #N`.
+- For new behavior or a bug fix, add a test that fails against the old code.
+- Do not open dependency-update or translation pull requests.
+- Disclose in the pull request description if an AI agent wrote the change.
+
+The maintainer reviews pull requests against this list.
 
 ## Code Style
 
@@ -34,12 +50,8 @@ go test ./...
 
 - One-line commit messages only (no body, no additional comments)
 - No attribution lines (no Co-Authored-By, no Signed-off-by)
-- Imperative mood (e.g., "add rate limiter", "fix validation bug")
+- Use a lowercase imperative subject on one line, such as `fix validation bug`. Do not add trailers.
 
-## Areas That Need Work
+## Where to Find Work
 
-- Test coverage is at 38% — many exported functions are untested
-- Most exported functions lack GoDoc comments
-- README is minimal and needs expansion
-- Input validation is missing in several places
-- There is a known bug in `ohlcv.go` where the `To` field has an incorrect URL tag
+See the [open issues labelled good first issue](https://github.com/paulschick/eodhd/labels/good%20first%20issue) for scoped contributions. Check for an existing pull request before starting.

@@ -1,9 +1,11 @@
 // Copyright (c) Paul Schick
-// SPDX-License-Identifier: MPL-2.0
+// SPDX-License-Identifier: MIT
 
 package eodhd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"testing"
 )
@@ -15,5 +17,36 @@ func TestTickerParams_BuildPath(t *testing.T) {
 	u, _ := p.BuildPath(baseURL)
 	if u != expected {
 		t.Errorf("expected %s, got %s", expected, u)
+	}
+}
+
+func TestNewTickerParams(t *testing.T) {
+	p := NewTickerParams("tok", "LSE", formatJson)
+	if p.ApiToken != "tok" || *p.ExchangeCode != "LSE" || *p.Format != formatJson {
+		t.Errorf("unexpected TickerParams: %+v", p)
+	}
+}
+
+func TestTickerService_GetTickers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(RateLimitHeader, "1000")
+		_, _ = w.Write([]byte(`[{"Code":"AAPL","Name":"Apple Inc","Country":"USA","Exchange":"NASDAQ","Currency":"USD","Type":"Common Stock"}]`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setBaseUrl(srv.URL); err != nil {
+		t.Fatal(err)
+	}
+
+	tickers, resp, err := c.TickerService.GetTickers("US", GetFormatJson())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp == nil || len(tickers) != 1 || tickers[0].Code != "AAPL" {
+		t.Fatalf("unexpected tickers result: %+v", tickers)
 	}
 }

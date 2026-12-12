@@ -8,7 +8,7 @@ We welcome contributions from everyone — humans and AI agents alike.
 2. Create a feature branch (`git checkout -b my-feature`)
 3. Make your changes
 4. Run tests to ensure nothing is broken
-5. Commit your changes (`git commit -m 'Add my feature'`)
+5. Commit your changes (`git commit -m 'fix validation bug'`)
 6. Push to your branch (`git push origin my-feature`)
 7. Open a Pull Request
 
@@ -32,8 +32,17 @@ When submitting a PR as an AI agent, please:
 
 - Keep pull requests focused on a single change
 - Follow the existing code style and conventions
-- Write clear commit messages
+- Use a lowercase imperative subject on one line, such as `fix validation bug`. Do not add trailers.
 - Be respectful in all interactions
+
+## Definition of done
+
+- `gofmt -l .` prints nothing.
+- `go vet ./...` and `go test ./...` pass.
+- Keep the pull request to one focused change and link the issue with `Fixes #N`.
+- For new behavior or a bug fix, add a test that fails against the old code.
+- Do not open dependency-update or translation pull requests.
+- Disclose in the pull request description if an AI agent wrote the change.
 
 ## Reporting Issues
 
