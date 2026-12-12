@@ -409,3 +409,46 @@ func TestClient_NewGetRequest_ParseErrorRedactsToken(t *testing.T) {
 		t.Errorf("error contains the API token: %v", err)
 	}
 }
+
+func TestClient_Do_ResponseRequestURLRedactsToken(t *testing.T) {
+	const token = "SECRET-TOKEN-123"
+	cases := []struct {
+		name   string
+		status int
+	}{
+		{name: "success", status: http.StatusOK},
+		{name: "api_error", status: http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("api_token"); got != token {
+					t.Errorf("server got api_token %q, want the real token on the wire", got)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`[]`))
+			}))
+			defer srv.Close()
+
+			c, err := NewClient(token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.setBaseUrl(srv.URL); err != nil {
+				t.Fatal(err)
+			}
+
+			_, resp, _ := c.ExchangesService.GetExchanges()
+			if resp == nil || resp.Request == nil {
+				t.Fatal("expected a response with its request")
+			}
+			got := resp.Request.URL.String()
+			if strings.Contains(got, token) {
+				t.Errorf("resp.Request.URL contains the API token: %s", got)
+			}
+			if resp.Request.URL.Path != "/exchanges-list/" || resp.Request.URL.Query().Get("api_token") != "REDACTED" {
+				t.Errorf("resp.Request.URL = %s, want the same path with api_token=REDACTED", got)
+			}
+		})
+	}
+}
