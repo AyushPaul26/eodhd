@@ -9,6 +9,7 @@ import (
 	"net/url"
 )
 
+// BulkEod represents a single end-of-day record returned by the Bulk EOD endpoint.
 type BulkEod struct {
 	Code          string  `csv:"Code" json:"code"`
 	Exchange      string  `csv:"Ex" json:"exchange_short_name"`
@@ -21,12 +22,14 @@ type BulkEod struct {
 	Volume        int     `csv:"Volume" json:"volume"`
 }
 
+// BulkEodParams holds query parameters for the Bulk EOD endpoint.
 type BulkEodParams struct {
 	ApiToken string        `url:"api_token"`
 	Format   RequestFormat `url:"fmt"`
 	Exchange string        `url:"-"`
 }
 
+// NewBulkEodParams builds BulkEodParams with default exchange ("US") and format (CSV) when nil.
 func NewBulkEodParams(apiToken string, exchange *string, format *RequestFormat) *BulkEodParams {
 	var (
 		exch       string
@@ -51,6 +54,7 @@ func NewBulkEodParams(apiToken string, exchange *string, format *RequestFormat) 
 	}
 }
 
+// GetEncoded encodes the BulkEodParams into a URL query string.
 func (b *BulkEodParams) GetEncoded() (string, error) {
 	q, err := query.Values(b)
 	if err != nil {
@@ -59,6 +63,7 @@ func (b *BulkEodParams) GetEncoded() (string, error) {
 	return q.Encode(), nil
 }
 
+// BuildPath constructs the full Bulk EOD request URL from baseUrl.
 func (b *BulkEodParams) BuildPath(baseUrl *url.URL) (string, error) {
 	basePath := fmt.Sprintf("eod-bulk-last-day/%s", b.Exchange)
 	bURLCopy := *baseUrl
@@ -72,16 +77,19 @@ func (b *BulkEodParams) BuildPath(baseUrl *url.URL) (string, error) {
 	return bURL.String(), nil
 }
 
+// BulkEodService provides access to the EODHD Bulk EOD endpoint.
 type BulkEodService struct {
 	c RequestClient
 }
 
+// NewBulkEodService creates a new BulkEodService backed by c.
 func NewBulkEodService(c RequestClient) *BulkEodService {
 	return &BulkEodService{
 		c: c,
 	}
 }
 
+// GetBulkEod fetches the last day's bulk end-of-day data for the given exchange and format.
 func (b *BulkEodService) GetBulkEod(exchange *string, format *RequestFormat) ([]*BulkEod, *Response, error) {
 	params := NewBulkEodParams(b.c.GetApiToken(), exchange, format)
 	u, err := params.BuildPath(b.c.GetBaseUrl())

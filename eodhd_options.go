@@ -5,8 +5,12 @@ package eodhd
 
 import "errors"
 
+// ClientOption configures a Client when passed to NewClient.
 type ClientOption func(*Client) error
 
+// SetPercentOfRateLimit sets the fraction of the per-minute rate limit used to
+// configure the client's limiter, and sets the burst fraction to 1 - maxPercent.
+// NewClient returns an error if maxPercent is outside [0, 1].
 func SetPercentOfRateLimit(maxPercent float64) ClientOption {
 	return func(c *Client) error {
 		if maxPercent < 0 || maxPercent > 1 {

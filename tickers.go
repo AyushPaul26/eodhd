@@ -9,6 +9,7 @@ import (
 	"net/url"
 )
 
+// Ticker represents a security listed on an exchange returned by the Tickers endpoint.
 type Ticker struct {
 	Code     string  `json:"Code" csv:"Code"`
 	Name     string  `json:"Name" csv:"Name"`
@@ -19,12 +20,14 @@ type Ticker struct {
 	Isin     *string `json:"Isin,omitempty" csv:"Isin,omitempty"`
 }
 
+// TickerParams holds query parameters for the exchange symbol list endpoint.
 type TickerParams struct {
 	ApiToken     string         `url:"api_token"`
 	Format       *RequestFormat `url:"fmt"`
 	ExchangeCode *string        `url:"-"`
 }
 
+// NewTickerParamsDefault returns TickerParams configured for the "US" exchange in CSV format.
 func NewTickerParamsDefault(apiToken string) *TickerParams {
 	return &TickerParams{
 		ApiToken:     apiToken,
@@ -33,6 +36,7 @@ func NewTickerParamsDefault(apiToken string) *TickerParams {
 	}
 }
 
+// NewTickerParams constructs TickerParams for the given API token, exchange code, and format.
 func NewTickerParams(apiToken, exchangeCode string, format RequestFormat) *TickerParams {
 	return &TickerParams{
 		ApiToken:     apiToken,
@@ -41,6 +45,7 @@ func NewTickerParams(apiToken, exchangeCode string, format RequestFormat) *Ticke
 	}
 }
 
+// GetEncoded encodes the TickerParams into a URL query string.
 func (t *TickerParams) GetEncoded() (string, error) {
 	q, err := query.Values(t)
 	if err != nil {
@@ -49,6 +54,7 @@ func (t *TickerParams) GetEncoded() (string, error) {
 	return q.Encode(), nil
 }
 
+// BuildPath constructs the full exchange-symbol-list request URL from baseUrl.
 func (t *TickerParams) BuildPath(baseUrl *url.URL) (string, error) {
 	basePath := fmt.Sprintf("exchange-symbol-list/%s", *t.ExchangeCode)
 	bURLCopy := *baseUrl
@@ -62,16 +68,19 @@ func (t *TickerParams) BuildPath(baseUrl *url.URL) (string, error) {
 	return bURL.String(), nil
 }
 
+// TickerService provides access to the EODHD exchange symbol list endpoint.
 type TickerService struct {
 	c RequestClient
 }
 
+// NewTickerService creates a new TickerService backed by c.
 func NewTickerService(c RequestClient) *TickerService {
 	return &TickerService{
 		c: c,
 	}
 }
 
+// GetTickers fetches all tickers listed on exchangeCode in the requested format.
 func (t *TickerService) GetTickers(exchangeCode string, format *RequestFormat) ([]*Ticker, *Response, error) {
 	var reqForm RequestFormat
 	if format == nil {

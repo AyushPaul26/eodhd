@@ -10,6 +10,7 @@ import (
 	"time"
 )
 
+// OhlcvParams holds query parameters for the historical OHLCV EOD endpoint.
 type OhlcvParams struct {
 	Symbol      string         `url:"-"`
 	CountryCode string         `url:"-"`
@@ -21,6 +22,7 @@ type OhlcvParams struct {
 	ApiToken    string         `url:"api_token"`
 }
 
+// GetEncoded encodes the OhlcvParams into a URL query string.
 func (o *OhlcvParams) GetEncoded() (string, error) {
 	if o.FromTime != nil {
 		from := o.FromTime.Format(urlDateFormat)
@@ -37,6 +39,7 @@ func (o *OhlcvParams) GetEncoded() (string, error) {
 	return q.Encode(), nil
 }
 
+// BuildPath constructs the full OHLCV request URL from baseUrl.
 func (o *OhlcvParams) BuildPath(baseUrl *url.URL) (string, error) {
 	basePath := fmt.Sprintf("eod/%s.%s", o.Symbol, o.CountryCode)
 	bURLCopy := *baseUrl
@@ -64,6 +67,7 @@ type Ohlcv struct {
 	DateParsed *time.Time `csv:"-" json:"-"`
 }
 
+// ParseDate parses o.Date (YYYY-MM-DD) and stores the result in o.DateParsed.
 func (o *Ohlcv) ParseDate() error {
 	// responses for EOD data use the same format as the url date, which is YYYY-MM-DD
 	t, err := time.Parse(urlDateFormat, o.Date)
@@ -74,16 +78,19 @@ func (o *Ohlcv) ParseDate() error {
 	return nil
 }
 
+// OhlcvService provides access to the EODHD historical OHLCV endpoint.
 type OhlcvService struct {
 	c RequestClient
 }
 
+// NewOhlcvService creates a new OhlcvService backed by c.
 func NewOhlcvService(c RequestClient) *OhlcvService {
 	return &OhlcvService{
 		c: c,
 	}
 }
 
+// GetOhlcv fetches historical end-of-day OHLCV bars for symbol on countryCode within the optional date range.
 func (o *OhlcvService) GetOhlcv(symbol string, countryCode *string, format *RequestFormat, from, to *time.Time) ([]*Ohlcv, *Response, error) {
 	var f *RequestFormat
 	if format == nil {
