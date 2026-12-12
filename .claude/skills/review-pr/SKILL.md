@@ -6,7 +6,10 @@ disable-model-invocation: true
 
 # Review a pull request
 
-The maintainer starts this by hand, usually in a cloud session: `claude --cloud "/review-pr 42"`. You do a **maintainer review**: you read the pull request, judge it, and post one review that only comments. Merging, approving and pushing fixes stay with the maintainer.
+The maintainer starts this by hand, in a cloud session, in one of two ways:
+
+- From an interactive terminal: `claude --cloud "/review-pr 42"`.
+- Through the cloud routine **eodhd: maintainer review** (https://claude.ai/code/routines/trig_012nry3ynjohDMGfhB3NyyFM), started with the pull request number as its text. This is how an agent session starts a review, because `claude --cloud` needs an interactive terminal. The routine must stay **enabled** to run. The API requires every routine to have a schedule, so it carries a placeholder yearly one (Jan 1, 9am Pacific). That run gets no pull request number, so it stops without reviewing anything. You do a **maintainer review**: you read the pull request, judge it, and post one review that only comments. Merging, approving and pushing fixes stay with the maintainer.
 
 The pull request number is `$ARGUMENTS`. Call it `N` below.
 
