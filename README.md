@@ -70,12 +70,14 @@ Most endpoints accept a `*eodhd.RequestFormat` argument (defaulting to CSV when 
 
 ### Rate Limiting
 
-The client automatically configures a token-bucket rate limiter from the `X-RateLimit-Limit` header returned by the first API response. By default it uses 75% of the reported per-minute limit (`DefaultRateLimitPercent`) with a 25% burst (`DefaultBurstPercent`). You can adjust this with `SetPercentOfRateLimit`:
+Every `*eodhd.Response` carries the values of EODHD's rate-limit headers: `RateLimit` (from `X-RateLimit-Limit`, per minute) and `RateLimitRemaining` (from `X-RateLimit-Remaining`). Use them to pace your own requests.
+
+The client builds a token-bucket limiter from the first response's `X-RateLimit-Limit`, but it doesn't yet throttle later requests ([#43](https://github.com/paulschick/eodhd/issues/43)). `SetPercentOfRateLimit(p)` sets the fraction of the limit the limiter is configured with and sets its burst to `1 - p`. The defaults are `DefaultRateLimitPercent` (0.75) and `DefaultBurstPercent` (0.25). `NewClient` returns an error if `p` is outside `[0, 1]`.
 
 ```go
 client, err := eodhd.NewClient(
 	apiToken,
-	eodhd.SetPercentOfRateLimit(0.85),
+	eodhd.SetPercentOfRateLimit(0.85), // limiter at 85% of the limit, burst 15%
 )
 ```
 
