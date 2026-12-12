@@ -4,6 +4,7 @@
 package eodhd
 
 import (
+	"context"
 	"errors"
 	"math"
 	"net/http"
@@ -289,6 +290,36 @@ func TestClient_Do_WithoutRateLimitHeader(t *testing.T) {
 		}
 		var data []*Ohlcv
 		if _, err := c.Do(req, &data); err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+	}
+}
+
+func TestClient_Do_ZeroPercentOfRateLimitDoesNotBlock(t *testing.T) {
+	// 1000/min with p = 0 gives a limit of 0 and a burst of 16. Send more
+	// requests than the burst; none may block or fail.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(RateLimitHeader, "1000")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("test-token", SetPercentOfRateLimit(0))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	for i := 0; i < 30; i++ {
+		req, err := c.NewGetRequest(srv.URL+"/eod/AAPL.US?fmt=json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data []*Ohlcv
+		if _, err := c.Do(req.WithContext(ctx), &data); err != nil {
 			t.Fatalf("request %d: %v", i+1, err)
 		}
 	}

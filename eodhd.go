@@ -211,11 +211,16 @@ func (c *Client) NewGetRequest(requestUrl string, headers *map[string]string) (*
 }
 
 // newRateLimiter builds a limiter from EODHD's per-minute limit, scaled by the
-// client's maxPercentOfLimit and limiterBurst.
+// client's maxPercentOfLimit and limiterBurst. It returns nil when the scaled
+// limit is not positive, such as with SetPercentOfRateLimit(0), because a
+// limiter with a zero limit would refuse every request once its burst is spent.
 func (c *Client) newRateLimiter(limitAmt int) *rate.Limiter {
 	rl := float64(limitAmt) / 60.0
 
 	limit := rate.Limit(rl * c.maxPercentOfLimit)
+	if limit <= 0 {
+		return nil
+	}
 	burst := 1
 
 	if int(rl*c.limiterBurst) > 1 {
@@ -301,8 +306,10 @@ func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, er
 
 	// The limit is only known from response headers, so the limiter is built
 	// from the first response that reports one.
-	if response.RateLimit > 0 && c.limiter.Load() == nil {
-		c.limiter.CompareAndSwap(nil, c.newRateLimiter(response.RateLimit))
+	if c.limiter.Load() == nil {
+		if limiter := c.newRateLimiter(response.RateLimit); limiter != nil {
+			c.limiter.CompareAndSwap(nil, limiter)
+		}
 	}
 
 	reqFormat := req.URL.Query().Get("fmt")
