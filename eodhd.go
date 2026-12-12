@@ -36,6 +36,8 @@ const (
 	formatCSV  RequestFormat = "csv"
 )
 
+// DefaultRateLimitPercent and DefaultBurstPercent are the limiter settings a new
+// Client uses unless SetPercentOfRateLimit overrides them.
 const (
 	DefaultRateLimitPercent = 0.75
 	DefaultBurstPercent     = 0.25
@@ -61,7 +63,7 @@ type RequestClient interface {
 	GetBaseUrl() *url.URL
 }
 
-// Client manages communication with the EODHD API, including rate limiting and retries.
+// Client manages communication with the EODHD API and retries requests that fail with 429 or 5xx.
 type Client struct {
 	client        *retryablehttp.Client
 	baseUrl       *url.URL
