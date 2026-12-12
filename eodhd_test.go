@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClient_ApplyOptions(t *testing.T) {
@@ -224,4 +225,71 @@ func TestClient_Do_JSONAndCSV(t *testing.T) {
 			t.Fatalf("unexpected decoded csv data: %+v", data)
 		}
 	})
+}
+
+func TestClient_Do_PacesRequestsAfterFirstResponse(t *testing.T) {
+	// 1200/min at 100% of the limit is 20 requests/s with a burst of 1,
+	// so requests after the first full bucket must be at least 50ms apart.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(RateLimitHeader, "1200")
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("test-token", SetPercentOfRateLimit(1))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	do := func() {
+		t.Helper()
+		req, err := c.NewGetRequest(srv.URL+"/eod/AAPL.US?fmt=json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data []*Ohlcv
+		if _, err := c.Do(req, &data); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	do() // first request learns the limit and is not throttled
+
+	const paced = 5
+	start := time.Now()
+	for i := 0; i < paced; i++ {
+		do()
+	}
+	elapsed := time.Since(start)
+
+	// One request uses the burst; the other paced-1 wait 50ms each.
+	minElapsed := time.Duration(paced-1) * 50 * time.Millisecond * 9 / 10
+	if elapsed < minElapsed {
+		t.Errorf("%d requests after the first took %v, want at least %v", paced, elapsed, minElapsed)
+	}
+}
+
+func TestClient_Do_WithoutRateLimitHeader(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`[]`))
+	}))
+	defer srv.Close()
+
+	c, err := NewClient("test-token")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for i := 0; i < 3; i++ {
+		req, err := c.NewGetRequest(srv.URL+"/eod/AAPL.US?fmt=json", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var data []*Ohlcv
+		if _, err := c.Do(req, &data); err != nil {
+			t.Fatalf("request %d: %v", i+1, err)
+		}
+	}
 }
