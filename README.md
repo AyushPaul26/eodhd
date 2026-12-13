@@ -83,6 +83,10 @@ client, err := eodhd.NewClient(
 
 Transient `429` and `5xx` responses are retried automatically with jittered backoff.
 
+### API Token
+
+EODHD accepts the token only as the `api_token` query parameter, so every request URL carries it over HTTPS. The client masks it as `api_token=REDACTED` everywhere it hands a URL back to you: in errors that include the request URL, such as connection failures, and in `resp.Request.URL`. If you build requests yourself with `NewGetRequest` or `Do`, or log URLs in your own transport, redact the token there too.
+
 ## API Documentation
 
 For full endpoint specifications, exchange codes, and API token details, see the [EODHD Financial APIs Documentation](https://eodhd.com/financial-apis/).

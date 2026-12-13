@@ -7,8 +7,10 @@ import (
 	"context"
 	"errors"
 	"math"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -322,5 +324,131 @@ func TestClient_Do_ZeroPercentOfRateLimitDoesNotBlock(t *testing.T) {
 		if _, err := c.Do(req.WithContext(ctx), &data); err != nil {
 			t.Fatalf("request %d: %v", i+1, err)
 		}
+	}
+}
+
+func TestClient_Do_TransportErrorRedactsToken(t *testing.T) {
+	const token = "SECRET-TOKEN-123"
+	srv := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	deadURL := srv.URL
+	srv.Close() // nothing listens here now
+
+	c, err := NewClient(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.setBaseUrl(deadURL); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err = c.OhlcvService.GetOhlcv("AAPL", nil, nil, nil, nil)
+	if err == nil {
+		t.Fatal("expected a transport error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error contains the API token: %v", err)
+	}
+	if !strings.Contains(err.Error(), "/eod/AAPL.US") || !strings.Contains(err.Error(), "api_token=REDACTED") {
+		t.Errorf("error should still name the path with a redacted token: %v", err)
+	}
+	var urlErr *url.Error
+	if !errors.As(err, &urlErr) {
+		t.Errorf("errors.As(*url.Error) = false for %T", err)
+	}
+	var opErr *net.OpError
+	if !errors.As(err, &opErr) {
+		t.Errorf("errors.As(*net.OpError) = false; the cause is lost: %v", err)
+	}
+}
+
+func TestClient_Do_ContextDeadlineErrorRedactsToken(t *testing.T) {
+	const token = "SECRET-TOKEN-123"
+	release := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	defer close(release)
+
+	c, err := NewClient(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := c.NewGetRequest(srv.URL+"/eod/AAPL.US?api_token="+token+"&fmt=json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
+	defer cancel()
+
+	var data []*Ohlcv
+	_, err = c.Do(req.WithContext(ctx), &data)
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("err = %v, want context.DeadlineExceeded", err)
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error contains the API token: %v", err)
+	}
+}
+
+func TestClient_NewGetRequest_ParseErrorRedactsToken(t *testing.T) {
+	const token = "SECRET-TOKEN-123"
+	c, err := NewClient(token)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_, err = c.NewGetRequest("http://[::1/eod/AAPL.US?api_token="+token, nil)
+	if err == nil {
+		t.Fatal("expected a URL parse error")
+	}
+	if strings.Contains(err.Error(), token) {
+		t.Errorf("error contains the API token: %v", err)
+	}
+}
+
+func TestClient_Do_ResponseRequestURLRedactsToken(t *testing.T) {
+	const token = "SECRET-TOKEN-123"
+	cases := []struct {
+		name   string
+		status int
+	}{
+		{name: "success", status: http.StatusOK},
+		{name: "api_error", status: http.StatusNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if got := r.URL.Query().Get("api_token"); got != token {
+					t.Errorf("server got api_token %q, want the real token on the wire", got)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(`[]`))
+			}))
+			defer srv.Close()
+
+			c, err := NewClient(token)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := c.setBaseUrl(srv.URL); err != nil {
+				t.Fatal(err)
+			}
+
+			_, resp, _ := c.ExchangesService.GetExchanges()
+			if resp == nil || resp.Request == nil {
+				t.Fatal("expected a response with its request")
+			}
+			got := resp.Request.URL.String()
+			if strings.Contains(got, token) {
+				t.Errorf("resp.Request.URL contains the API token: %s", got)
+			}
+			if resp.Request.URL.Path != "/exchanges-list/" || resp.Request.URL.Query().Get("api_token") != "REDACTED" {
+				t.Errorf("resp.Request.URL = %s, want the same path with api_token=REDACTED", got)
+			}
+		})
 	}
 }

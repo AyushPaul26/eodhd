@@ -15,6 +15,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -200,7 +201,7 @@ func (c *Client) NewGetRequest(requestUrl string, headers *map[string]string) (*
 
 	req, err := retryablehttp.NewRequest("GET", requestUrl, nil)
 	if err != nil {
-		return nil, err
+		return nil, redactTokenInError(err)
 	}
 
 	for k, v := range reqHeaders {
@@ -230,6 +231,27 @@ func (c *Client) newRateLimiter(limitAmt int) *rate.Limiter {
 	return rate.NewLimiter(limit, burst)
 }
 
+// apiTokenValue matches the value of the api_token query parameter in a URL.
+var apiTokenValue = regexp.MustCompile(`(api_token=)[^&#]*`)
+
+// redactAPIToken replaces the api_token value in a URL or query string with REDACTED.
+func redactAPIToken(rawURL string) string {
+	return apiTokenValue.ReplaceAllString(rawURL, "${1}REDACTED")
+}
+
+// redactTokenInError returns err with the api_token value masked when err is
+// a *url.Error, whose message otherwise includes the full request URL. It
+// returns a copy, so errors.As and errors.Is still reach the cause.
+func redactTokenInError(err error) error {
+	urlErr, ok := err.(*url.Error)
+	if !ok {
+		return err
+	}
+	redacted := *urlErr
+	redacted.URL = redactAPIToken(urlErr.URL)
+	return &redacted
+}
+
 // Response wraps an http.Response with parsed EODHD rate-limit header values.
 type Response struct {
 	*http.Response
@@ -245,7 +267,15 @@ const (
 	RateLimitRemainingHeader = "X-RateLimit-Remaining"
 )
 
+// newResponse wraps response. It replaces response.Request with a copy whose
+// URL has the api_token value masked, so a caller that logs the request URL
+// does not leak the token. The request that was sent is not changed.
 func newResponse(response *http.Response) *Response {
+	if req := response.Request; req != nil && req.URL != nil {
+		redacted := req.Clone(req.Context())
+		redacted.URL.RawQuery = redactAPIToken(redacted.URL.RawQuery)
+		response.Request = redacted
+	}
 	r := &Response{Response: response}
 	r.SetHeaderValues()
 	return r
@@ -281,6 +311,8 @@ func (e *APIError) Error() string {
 
 // Do executes req and unmarshals the CSV or JSON response body into data.
 // It returns an *APIError when the API responds with a non-2xx status.
+// The returned Response's Request.URL, and errors that carry the request URL
+// such as transport failures, have the api_token value replaced with REDACTED.
 //
 // The first response that carries an X-RateLimit-Limit header configures the
 // client's rate limiter. Every later call waits on that limiter before it sends
@@ -294,7 +326,7 @@ func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, er
 
 	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, redactTokenInError(err)
 	}
 
 	defer func() {
