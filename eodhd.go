@@ -310,7 +310,9 @@ func (e *APIError) Error() string {
 }
 
 // Do executes req and unmarshals the CSV or JSON response body into data.
-// It returns an *APIError when the API responds with a non-2xx status.
+// It returns a non-nil *Response when the HTTP exchange succeeds, including
+// when reading or decoding the body fails. A non-2xx status with a readable
+// body returns an *APIError.
 // The returned Response's Request.URL, and errors that carry the request URL
 // such as transport failures, have the api_token value replaced with REDACTED.
 //
@@ -352,7 +354,7 @@ func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, er
 
 	bodyBytes, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return nil, err
+		return response, fmt.Errorf("eodhd: read response: %w", err)
 	}
 
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
@@ -363,16 +365,14 @@ func (c *Client) Do(req *retryablehttp.Request, data interface{}) (*Response, er
 	}
 
 	if format == formatCSV {
-		err = gocsv.UnmarshalBytes(bodyBytes, data)
-		if err != nil {
-			return nil, err
+		if err := gocsv.UnmarshalBytes(bodyBytes, data); err != nil {
+			return response, fmt.Errorf("eodhd: decode csv response: %w", err)
 		}
 	} else {
-		err = json.Unmarshal(bodyBytes, data)
-		if err != nil {
-			return nil, err
+		if err := json.Unmarshal(bodyBytes, data); err != nil {
+			return response, fmt.Errorf("eodhd: decode json response: %w", err)
 		}
 	}
 
-	return response, err
+	return response, nil
 }
